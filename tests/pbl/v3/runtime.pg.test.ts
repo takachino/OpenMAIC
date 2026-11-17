@@ -1,3 +1,5 @@
+import { HOST_STATE_START, HOST_STATE_END } from '@/lib/ai/request-state-tail';
+import { requestStateTail } from '@/lib/agent/runtime/request-state-tail';
 /** Real PG + local Python execution. Model decisions are driven explicitly through the role tools. No cloud or live model calls. */
 import { beforeAll, afterAll, describe, expect, it, vi, onTestFinished } from 'vitest';
 import { randomUUID } from 'node:crypto';
@@ -190,9 +192,18 @@ vi.mock('@/lib/server/sandbox/providers/e2b-compatible', () => ({
       }
     }
     async initializeWorkspace() {}
-    async readText(id: string, _operation: string, path: string) {
+    async readText(id: string, _operation: string, path: string, _signal?: AbortSignal) {
       path = path.replace(/^\/home\/user\/project\//, '');
       return readFile(join(mocked.root, id, path), 'utf8');
+    }
+    async readTexts(id: string, operation: string, paths: readonly string[], signal?: AbortSignal) {
+      const pairs: [string, string][] = [];
+      for (const path of paths) {
+        signal?.throwIfAborted();
+        pairs.push([path, await this.readText(id, operation, path, signal)]);
+        signal?.throwIfAborted();
+      }
+      return Object.fromEntries(pairs);
     }
     async writeText(id: string, _operation: string, path: string, text: string) {
       path = path.replace(/^\/home\/user\/project\//, '');
@@ -533,6 +544,18 @@ async function runTools(
     expectedAttempt: meta!.attempt,
   });
 }
+function requestHostState(messages: readonly ModelMessage[]): string {
+  const tail = messages.at(-1);
+  expect(tail?.role).toBe('user');
+  if (!tail || typeof tail.content !== 'string') throw new Error('Missing wire-only host state');
+  expect(tail.content.startsWith(HOST_STATE_START + '\n')).toBe(true);
+  expect(tail.content.endsWith('\n' + HOST_STATE_END)).toBe(true);
+  return tail.content;
+}
+function retainedRequestMessages(messages: readonly ModelMessage[]): ModelMessage[] {
+  requestHostState(messages);
+  return messages.slice(0, -1);
+}
 async function invoke(
   config: Awaited<ReturnType<typeof teachingRunnerConfig>>,
   name: string,
@@ -541,6 +564,25 @@ async function invoke(
   const tool = config.tools.find((t) => t.name === name)!;
   expect(tool).toBeDefined();
   return tool.execute(randomUUID(), name === 'request_skill_review' ? reviewInput(args) : args);
+}
+function assertInitialPlanPreload(
+  config: Pick<Awaited<ReturnType<typeof teachingRunnerConfig>>, 'preloadMessages'>,
+  learnerText: string,
+  planText: string,
+) {
+  const user = { role: 'user' as const, content: learnerText, timestamp: Date.now() };
+  const model = { api: 'openai-completions' as const, provider: 'openai', id: 'test-model' };
+  const frames = config.preloadMessages([user], model);
+  expect(frames.map((frame) => frame.role)).toEqual(['assistant', 'toolResult']);
+  const receipt = frames[1]!;
+  if (receipt.role !== 'toolResult' || receipt.content[0]?.type !== 'text')
+    throw new Error('Missing file read');
+  expect(JSON.parse(receipt.content[0].text)).toMatchObject({
+    path: 'PLAN.md',
+    text: planText,
+    hash: digest(planText),
+  });
+  expect(config.preloadMessages([user, ...frames], model)).toEqual([]);
 }
 async function guided(role: 'teaching' | 'plan' | 'code') {
   const current = await store.get(studyId, principal.ownerId);
@@ -688,7 +730,7 @@ async function guided(role: 'teaching' | 'plan' | 'code') {
     attempt: meta!.attempt,
     signal: new AbortController().signal,
   });
-  expect(followUp.systemPrompt).toContain('"completionRecorded":true');
+  expect(followUp.initialContext).toContain('"completionRecorded":true');
   await agents.finishSession(binding.session_id, 'direct-worker', {
     status: 'succeeded',
     expectedAttempt: meta!.attempt,
@@ -1664,14 +1706,14 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
         expect(await agents.listUserMessages(queued.sessionId)).toEqual(realInputs);
         const request = mocked.modelRequests.at(-1)!;
         expect(request.at(-1)?.role).not.toBe('assistant');
-        expect(mocked.modelSystems.at(-1)).toContain('Runtime continuation:');
+        expect(requestHostState(mocked.modelRequests.at(-1)!)).toContain('Runtime continuation:');
         const approved = await learningView(principal, id);
         if (approved.state.status === 'completed') return;
         expect(approved.actions).toContain('next');
         const completedPosition = approved.state.position;
         // A normal follow-up is not a request to revoke an already recorded review.
         await roleTurn('What should I do next?', async (config) => {
-          expect(config.systemPrompt).toContain('"completionRecorded":true');
+          expect(config.initialContext).toContain('"completionRecorded":true');
           expect(config.systemPrompt).toContain('ALREADY complete');
           expect(config.isTurnComplete()).toBe(false); // Answer the new question normally.
         });
@@ -1705,7 +1747,7 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
             expect(config.allowedToolNames.has('request_skill_review')).toBe(false);
             expect(config.allowedToolNames.has('complete_stage')).toBe(false);
           }
-          expect(config.systemPrompt).toContain('"automatic":true');
+          expect(config.initialContext).toContain('"automatic":true');
           expect(config.systemPrompt).toContain(
             `"currentStep":"${entered.milestones![entered.state.position.milestoneIndex]!.stages[entered.state.position.stageIndex]}"`,
           );
@@ -2023,7 +2065,7 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
         await invoke(config, 'request_skill_review', { question: 'Compare return and print.' });
       });
       await runTools(answer, async (config) => {
-        expect(config.systemPrompt).toContain('"studentResponseCount":1');
+        expect(config.initialContext).toContain('"studentResponseCount":1');
         expect(config.systemPrompt).not.toContain(answer);
         await invoke(config, 'read_next_skill', { studentFeedback: `Student reply: "${answer}"` });
         await invoke(config, 'request_skill_review', {
@@ -2034,14 +2076,14 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
         ).rejects.toThrow();
       });
       await runTools(first, async (config) => {
-        expect(config.systemPrompt).toContain('"studentResponseCount":1');
+        expect(config.initialContext).toContain('"studentResponseCount":1');
         expect(config.systemPrompt).not.toContain(first);
         expect(config.systemPrompt).not.toContain(answer);
         // A clarification turn does not replace the pending review or discard its first reply.
         await invoke(config, 'read_next_skill');
       });
       await runTools(second, async (config) => {
-        expect(config.systemPrompt).toContain('"studentResponseCount":2');
+        expect(config.initialContext).toContain('"studentResponseCount":2');
         expect(config.systemPrompt).not.toContain(first);
         expect(config.systemPrompt).not.toContain(second);
         expect(config.systemPrompt).not.toContain(answer);
@@ -2142,7 +2184,7 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
       attempt: meta!.attempt,
       signal: new AbortController().signal,
     });
-    expect(config.systemPrompt).toContain('"automatic":true');
+    expect(config.initialContext).toContain('"automatic":true');
     await invoke(config, 'read_next_skill');
     await invoke(config, 'request_skill_review', { question: 'What will the project do?' });
     await expect(
@@ -2168,8 +2210,8 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
       attempt: reply!.attempt,
       signal: new AbortController().signal,
     });
-    expect(replyConfig.systemPrompt).toContain('"automatic":false');
-    expect(replyConfig.systemPrompt).toContain('"studentResponseCount":1');
+    expect(replyConfig.initialContext).toContain('"automatic":false');
+    expect(replyConfig.initialContext).toContain('"studentResponseCount":1');
     await agents.finishSession(started.sessionId, 'reply-worker', {
       status: 'succeeded',
       expectedAttempt: reply!.attempt,
@@ -3548,8 +3590,8 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
     await stream({} as never, { messages: [] });
     expect(project).toHaveBeenCalledTimes(2);
     expect(modelCall).toHaveBeenCalledOnce();
-    expect(modelCall.mock.calls[0]![1].systemPrompt).toContain('"revision":2');
-    expect(modelCall.mock.calls[0]![1].systemPrompt).not.toContain('"revision":1');
+    expect(requestStateTail(modelCall.mock.calls[0]![1])).toContain('"revision":2');
+    expect(requestStateTail(modelCall.mock.calls[0]![1])).not.toContain('"revision":1');
     const churn = vi.fn(async (context) => {
       revision++;
       return context;
@@ -5113,6 +5155,95 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
     });
   });
 
+  it('rejects feedback for an unopened section instead of silently reopening the first lesson', async () => {
+    const study = await freshStudy(),
+      opening = (await study.send('begin')) as { sessionId: string };
+    const claim = await agents.claimNextSession('unopened-review-worker', process.pid, {
+      sessionId: opening.sessionId,
+      leaseTtlMs: 10000,
+      maxAttempts: 5,
+    });
+    const config = await teachingRunnerConfig({
+      sessionId: opening.sessionId,
+      ownerId: principal.ownerId,
+      workerId: 'unopened-review-worker',
+      attempt: claim!.attempt,
+      signal: new AbortController().signal,
+    });
+    await expect(
+      invoke(config, 'read_next_skill', { studentFeedback: 'The learner answered section C.' }),
+    ).rejects.toThrow('No active section is open');
+    expect((await store.binding(opening.sessionId))?.guided?.activeFile).toBeFalsy();
+    await invoke(config, 'request_skill_review', {
+      response: 'Project welcome.\n\nReady to begin?',
+    });
+    await agents.finishSession(opening.sessionId, 'unopened-review-worker', {
+      status: 'succeeded',
+      expectedAttempt: claim!.attempt,
+    });
+  });
+  it('gives the correct next action for missing evidence before any cloud read and preserves review recovery', async () => {
+    const original = studyId,
+      study = await freshTeachingStudy();
+    studyId = study.id;
+    try {
+      await runTools('Please continue.', async (config) => {
+        const read = vi.spyOn(E2BCompatibleSandboxProvider.prototype, 'readTexts');
+        try {
+          for (const reuseFeedback of [false, true])
+            await expect(
+              invoke(config, 'read_next_skill', {
+                studentFeedback: 'An old unrelated answer is enough.',
+                reuseFeedback,
+              }),
+            ).rejects.toThrow('feedbackSource=null');
+          expect(read).not.toHaveBeenCalled();
+        } finally {
+          read.mockRestore();
+        }
+        await invoke(config, 'request_skill_review', {
+          response: 'Current explanation.\n\nHow will the caller use the returned value?',
+        });
+      });
+    } finally {
+      studyId = original;
+    }
+  });
+
+  it('binds a learner review to one fresh bulk snapshot and displays its committed response immediately', async () => {
+    const original = studyId,
+      study = await freshTeachingStudy();
+    studyId = study.id;
+    try {
+      await runTools('Please explain this section.', async (config) => {
+        const batch = vi.spyOn(E2BCompatibleSandboxProvider.prototype, 'readTexts');
+        const response =
+          'Look at the current program.\n\nWhich behavior should the next change preserve?';
+        try {
+          await invoke(config, 'request_skill_review', { response });
+          expect(batch).toHaveBeenCalledTimes(1);
+        } finally {
+          batch.mockRestore();
+        }
+        const binding = (await store.binding((await store.roles(study.id))[0].session_id))!;
+        expect(binding.guided?.pending?.displayText).toBe(response);
+        const row = await store.get(study.id, principal.ownerId);
+        const sandbox = await SandboxService.forOwner(principal);
+        const expected = filesFingerprint(await readFiles(sandbox, row));
+        expect(binding.guided?.pending?.artifactDigest).toBe(expected);
+        const view = await learningView(principal, study.id, { passive: true });
+        expect(
+          view.conversation
+            ?.flatMap((e) => e.parts)
+            .some((p) => p.kind === 'text' && p.text === response),
+        ).toBe(true);
+        expect(config.isTurnComplete()).toBe(true);
+      });
+    } finally {
+      studyId = original;
+    }
+  });
+
   it('keeps a large reply whole while the committed review question awaits its display event', async () => {
     const study = await freshStudy();
     onTestFinished(async () => {
@@ -5426,7 +5557,7 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
       // Reflection has its own disclosure and completion receipt.
       const mentor = (await store.roles(studyId)).find((binding) => binding.role === 'mentor')!;
       expect(mentor.stage_key).toBe('greeting:6');
-      expect(config.systemPrompt).toContain(
+      expect(config.initialContext).toContain(
         '"teachingContext":{"stageKey":"greeting:6","completionRecorded":false,',
       );
       expect(config.systemPrompt).toContain('"recordedEvidence"');
@@ -5621,12 +5752,16 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
     expect(settled?.status, settled?.error).toBe('succeeded');
     expect((await store.binding(queued.sessionId))?.guided?.activeFile).toBe('A-teach.md');
     expect(await agents.listUserMessages(queued.sessionId)).toEqual(inputs);
-    expect(mocked.modelRequests[retryRequestIndex]?.at(-1)).toMatchObject({
+    expect(retainedRequestMessages(mocked.modelRequests[retryRequestIndex]!).at(-1)).toMatchObject({
       role: 'user',
       content: reply,
     });
-    expect(mocked.modelSystems.at(-1)).toContain('\"activeSection\":\"A-teach.md\"');
-    expect(mocked.modelSystems.at(-1)).toContain('Authoritative live teaching state');
+    expect(requestHostState(mocked.modelRequests.at(-1)!)).toContain(
+      '\"activeSection\":\"A-teach.md\"',
+    );
+    expect(requestHostState(mocked.modelRequests.at(-1)!)).toContain(
+      'Authoritative live teaching state',
+    );
     expect((await learningView(principal, study.id)).actions).not.toContain('next');
     studyId = original;
   }, 30000);
@@ -5669,9 +5804,9 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
         { ...meta!, ...(await agents.getSession(queued.sessionId))! },
       );
       expect(mocked.modelCalls - callsBefore).toBe(3);
-      expect(mocked.modelSystems.at(-1)).toContain(JSON.stringify(delivered));
-      expect(mocked.modelSystems.at(-1)).toContain('record that SAME reply');
-      expect(mocked.modelSystems.at(-1)).toContain('verbatim into response');
+      expect(requestHostState(mocked.modelRequests.at(-1)!)).toContain(JSON.stringify(delivered));
+      expect(requestHostState(mocked.modelRequests.at(-1)!)).toContain('record that SAME reply');
+      expect(requestHostState(mocked.modelRequests.at(-1)!)).toContain('verbatim into response');
       expect((await agents.getSession(queued.sessionId))?.status).toBe('succeeded');
       expect(await agents.listUserMessages(queued.sessionId)).toEqual(inputs);
       expect((await store.binding(queued.sessionId))?.guided?.pending?.question).toBe(question);
@@ -5838,7 +5973,7 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
       expect(mocked.modelCalls - calls).toBe(crash ? 1 : 2);
       expect((await agents.getSession(sessionId))!.status).toBe('succeeded');
       expect((await store.binding(sessionId))!.guided!.pending).toEqual(pending);
-      expect(mocked.modelSystems.at(-1)).toContain(
+      expect(requestHostState(mocked.modelRequests.at(-1)!)).toContain(
         'For an assistance-only answer or product clarification',
       );
       if (crash)
@@ -6081,7 +6216,10 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
           (m) => m.role === 'assistant' && Array.isArray(m.content) && m.content.length === 0,
         ),
       ).toEqual([]);
-      expect(request.at(-1)).toMatchObject({ role: 'user', content: reply });
+      expect(retainedRequestMessages(request).at(-1)).toMatchObject({
+        role: 'user',
+        content: reply,
+      });
       const assistantParts = request.flatMap((m) =>
         m.role === 'assistant' && Array.isArray(m.content) ? m.content : [],
       );
@@ -6530,13 +6668,13 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
     const ready = new Promise<void>((resolve) => {
       entered = resolve;
     });
-    const original = SandboxService.prototype.readText;
+    const original = SandboxService.prototype.readTexts;
     const read = vi
-      .spyOn(SandboxService.prototype, 'readText')
-      .mockImplementationOnce(async function (this: SandboxService, id, path) {
+      .spyOn(SandboxService.prototype, 'readTexts')
+      .mockImplementationOnce(async function (this: SandboxService, id, paths, signal) {
         entered();
         await gate;
-        return original.call(this, id, path);
+        return original.call(this, id, paths, signal);
       });
     try {
       const tool = config.tools.find((t) => t.name === 'request_skill_review')!;
@@ -8126,6 +8264,8 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
             await writeFile(path, 'Learner plan '.repeat(4000));
             const expanded = await teachingRunnerConfig(request);
             expect(expanded.systemPrompt).toContain('Learner plan '.repeat(4000));
+            if (active.kind === 'produce' && active.writes === 'plan')
+              assertInitialPlanPreload(expanded, text, 'Learner plan '.repeat(4000));
             expect(mocked.modelCalls).toBe(calls);
             oversizedPlanChecked = true;
           } finally {
@@ -10938,8 +11078,8 @@ describe.skipIf(!url)('PBL v3 teaching runtime with real PG', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const original = SandboxService.prototype.readText;
-    const read = vi.spyOn(SandboxService.prototype, 'readText').mockImplementation(async function (
+    const original = SandboxService.prototype.readTexts;
+    const read = vi.spyOn(SandboxService.prototype, 'readTexts').mockImplementation(async function (
       this: SandboxService,
       ...args
     ) {
