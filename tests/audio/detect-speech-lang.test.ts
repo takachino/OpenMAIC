@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { resolveBrowserVoice } from '@/lib/audio/browser-tts-preview';
+import { resolveBrowserVoice } from '@/lib/audio/browser-speech-text';
 import { detectSpeechLang } from '@/lib/audio/speech-language';
 
 describe('detectSpeechLang', () => {

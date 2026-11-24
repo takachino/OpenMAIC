@@ -167,6 +167,9 @@
     "videoQueueFull": "レンダリングキューが混雑しています。しばらくしてから再試行してください。",
     "videoRenderInProgress": "レンダリング処理がすでに進行中です。しばらくしてから再試行してください。",
     "videoTooLarge": "エクスポートファイルがサービスのサイズ上限を超えています。",
+    "videoUploading": "ビデオプロジェクトをアップロード中...",
+    "videoQueued": "レンダリングキューで待機中...",
+    "videoQueuePosition": "キュー待機中、{{position}} 番目",
     "videoWarnings": "{{assets}} 個の素材が不足しており、エクスポートレポートに {{diagnostics}} 件の問題があります。",
     "videoMp4Success": "動画をレンダリングしました",
     "videoServiceUnavailable": "レンダーサービスが未設定です — ローカルレンダリング用にプロジェクト ZIP をダウンロードしました。",
@@ -805,7 +808,11 @@
     "restore": "復元",
     "noHistory": "履歴はまだありません",
     "restored": "ホワイトボードを復元しました",
-    "elementCount": "{{count}} 個の要素"
+    "elementCount": "{{count}} 個の要素",
+    "mobileEmpty": "まだ板書はありません",
+    "mobileEmptyHint": "先生が追加した導出・数式・図がここに表示されます",
+    "zoomIn": "拡大",
+    "zoomOut": "縮小"
   },
   "quiz": {
     "title": "クイズ",
@@ -1836,6 +1843,9 @@
       "title": "Token Plan Setup",
       "desc": "Pick your token plan provider and enter the key — it auto-configures every adapted modality (LLM/image/video/speech/web search/web fetch).",
       "selectPlan": "Select Provider",
+      "region": "サービス地域",
+      "regionHintDomestic": "中国国内サイトのアカウント向け",
+      "regionHintInternational": "海外サイトのアカウント向け",
       "apiKey": "API Key",
       "updateKey": "Update key",
       "modelsCount": "{{n}} models",
@@ -1975,6 +1985,10 @@
     "mineruSelfHostFormatsNote": "PDF と画像の解析には、MinerU サーバーに mineru[pipeline] または mineru[core] の追加依存関係が必要です。軽量版の mineru-api では Office 文書のみに対応する場合があります。",
     "modelId": "モデルID",
     "modelIdPlaceholder": "例：gpt-4o",
+    "contextWindowTokens": "コンテキストウィンドウ（tokens）",
+    "contextWindowTokensPlaceholder": "例：1000000",
+    "contextWindowHint": "任意。内蔵カタログにないモデルにのみ適用され、圧縮とコンテキスト予算チェックで使われます。空欄なら既定値を使います。",
+    "contextWindowInvalid": "正の整数（token 数）を入力するか、空欄にしてください。",
     "modelSelectedViaVoice": "モデルはボイスの選択によって決まります",
     "modelServices": {
       "configured": "設定済み",
@@ -2008,7 +2022,7 @@
       "international": "海外"
     },
     "providerName": "名前",
-    "providerNamePlaceholder": "例：My OpenAI Proxy",
+    "providerNamePlaceholder": "例：my-relay",
     "providers": "LLM",
     "requestUrl": "リクエストURL",
     "reset": "リセット",
@@ -2055,10 +2069,11 @@
       "showKey": "キーを表示",
       "hideKey": "キーを隠す",
       "inUse": "使用中",
-      "modelFromCatalogue": "モデルの名前・機能・コンテキストウィンドウは内蔵カタログから取得します。",
+      "modelFromCatalogue": "モデルの名前と機能は内蔵カタログから取得します。",
       "modelWhenInUse": "コースモデル設定でこのサービスを選ぶと使われます。",
       "planServer": "サーバーで設定済み",
       "providerIdHint": "「{{id}}」として保存",
+      "providerNameNeedsLatin": "名前に英字（a–z）か数字を含めてください。含まないと ID として保存できません。",
       "openaiCompatible": "OpenAI 互換",
       "notNarration": "このサービスはワークスペースのナレーションではありません。",
       "useForNarration": "ナレーションに使う",
@@ -2674,6 +2689,10 @@
         }
       },
       "editDone": "編集を始める"
+    },
+    "mobile": {
+      "openMenu": "ナビゲーションを開く",
+      "closeMenu": "ナビゲーションを閉じる"
     }
   },
   "profile": {
@@ -3057,7 +3076,21 @@
       "eachStage": "各段階の進め方",
       "yourRole": "判断とレビューはあなたが行い、計画とコードの作成は AI が支援します。",
       "preview": "プレビューでアプリを使い、作成した機能を確かめましょう。",
-      "advance": "現在のステップを進められる状態になると、入力欄の上に紫色のボタンが表示されます。表示されたらクリックして進みましょう。"
+      "advance": "現在のステップを進められる状態になると、入力欄の上に紫色のボタンが表示されます。表示されたらクリックして進みましょう。",
+      "startBlocked": {
+        "guide": "学習を始めるには、ワークスペースガイドを完了するか閉じてください。",
+        "connecting": "学習を始められるよう、リアルタイム更新に接続しています…",
+        "retrying": "リアルタイム更新に再接続しています。接続が戻ってから学習を始めてください。",
+        "unavailable": "リアルタイム更新を利用できません。ページを再読み込みして接続してから学習を始めてください。",
+        "pending": "操作を処理しています。完了してから学習を始めてください。",
+        "busy": "アシスタントが返信中です。返信が終わってから学習を始めてください。",
+        "environment": "学習環境の準備が整ってから始めてください。準備に失敗した場合は上の操作で再試行してください。",
+        "unsaved": "プロジェクトファイルに未保存の変更があります。保存するか変更を破棄してから学習を始めてください。",
+        "preparing": "ワークスペースを準備しています。少し待ってから学習を始めてください。"
+      },
+      "singleFlow": "プロジェクトの進め方",
+      "concepts": "エンジニアリングの概念",
+      "deliverables": "実装した機能"
     },
     "journey": {
       "currentMilestone": "現在の段階",
@@ -3194,13 +3227,14 @@
       "readOnly": "Read-only",
       "saved": "保存済み",
       "saveFailed": "保存失敗 · 再試行",
-      "draftRetained": "変更をこのブラウザに保持"
+      "draftRetained": "変更をこのブラウザに保持",
+      "retryRead": "読み取りを再試行"
     },
     "inputBlocked": {
       "pending": "Processing your action. Your draft is kept.",
       "busy": "The assistant is replying. Stop the reply before sending another message.",
       "environment": "The project environment is not ready. If setup failed, retry above; your draft is kept.",
-      "unsaved": "Saving project files. You can send once saving finishes; your message stays here.",
+      "unsaved": "プロジェクトファイルに未保存の変更があります。保存するか変更を破棄してから送信してください。入力したメッセージは保持されます。",
       "opening": "The assistant has not opened this step yet. Retry the opening; your draft is kept."
     },
     "recoverEnvironment": "Restore learning environment",
@@ -3424,5 +3458,32 @@
       },
       "close": "ガイドを閉じる"
     }
+  },
+  "mobileClassroom": {
+    "soundSettings": "音声設定",
+    "playSound": "音声を再生",
+    "materials": "授業資料",
+    "classroom": "教室",
+    "directory": "目次",
+    "lecture": "ノート",
+    "volume": "音量",
+    "mute": "ミュート",
+    "roundtable": "参加者",
+    "captions": "字幕",
+    "controls": "再生操作",
+    "send": "送信",
+    "join": "参加",
+    "skip": "スキップ",
+    "play": "再生",
+    "pause": "一時停止",
+    "pblDesktop": "スマートフォンではプレビューできません。パソコンで開いてお試しください。",
+    "chat": "チャット",
+    "askTeacher": "先生に質問…",
+    "viewInNotes": "ノートで見る",
+    "viewInChat": "チャットで見る",
+    "fullSpeech": "発言の全文",
+    "me": "自分",
+    "listening": "聴講中",
+    "whiteboardTitle": "授業ホワイトボード"
   }
 }

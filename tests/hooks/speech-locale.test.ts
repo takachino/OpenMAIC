@@ -344,7 +344,8 @@ describe('speech consumers follow the current locale', () => {
       },
     );
     vi.stubGlobal('speechSynthesis', {
-      getVoices: () => [],
+      // One voice, so the player does not wait for the voice list to load.
+      getVoices: () => [{ voiceURI: 'english', lang: 'en-GB' }],
       cancel() {},
       addEventListener() {},
       removeEventListener() {},
