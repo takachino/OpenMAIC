@@ -9,8 +9,52 @@
  * registry in lib/server/media/video-registry.ts.
  */
 
-import type { VideoGenerationOptions, VideoProviderConfig, VideoProviderId } from './types';
+import type {
+  VideoCapabilities,
+  VideoGenerationOptions,
+  VideoProviderConfig,
+  VideoProviderId,
+} from './types';
 import { OPENROUTER_DEFAULT_BASE_URL } from './openrouter-defaults';
+
+/**
+ * Seedance 2.0 family values, from Volcengine Ark's create-video-generation-task
+ * reference (resolution, ratio, duration; updated 2026-11-27):
+ * https://docs.volcengine.com/docs/ark/create-video-generation-task-api
+ * The reference gives no default duration for the 2.0 family; 5 s is ours.
+ */
+const SEEDANCE_2_0_RATIOS = ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'] as const;
+/** Whole seconds 4–15, or -1 for the model to choose within that range. */
+const SEEDANCE_2_0_DURATIONS = { min: 4, max: 15, extra: [-1] } as const;
+const SEEDANCE_2_0_DEFAULTS = {
+  resolution: '720p',
+  aspectRatio: 'adaptive',
+  duration: 5,
+} as const;
+
+function seedance20(resolutions: VideoCapabilities['resolutions']): VideoCapabilities {
+  return {
+    resolutions,
+    aspectRatios: SEEDANCE_2_0_RATIOS,
+    durations: SEEDANCE_2_0_DURATIONS,
+    defaults: SEEDANCE_2_0_DEFAULTS,
+  };
+}
+
+/**
+ * Kling V2.6 text-to-video values, from the legacy /v1/videos/text2video
+ * reference and the capability map (updated 2026-10-20):
+ * https://klingai.com/document-api/api/video/2-6/text-to-video/legacy
+ * https://klingai.com/document-api/guides/capability-map/video
+ * The adapter sends the resolution as `mode`: std is 720p (Kling's default),
+ * pro is 1080p. Durations are 5 or 10 s.
+ */
+const KLING_V2_6: VideoCapabilities = {
+  resolutions: ['720p', '1080p'],
+  aspectRatios: ['16:9', '9:16', '1:1'],
+  durations: { min: 5, max: 5, extra: [10] },
+  defaults: { resolution: '720p', aspectRatio: '16:9', duration: 5 },
+};
 
 export const VIDEO_PROVIDERS: Record<VideoProviderId, VideoProviderConfig> = {
   seedance: {
@@ -19,20 +63,29 @@ export const VIDEO_PROVIDERS: Record<VideoProviderId, VideoProviderConfig> = {
     requiresApiKey: true,
     defaultBaseUrl: 'https://ark.cn-beijing.volces.com',
     models: [
-      { id: 'doubao-seedance-2-0-260128', name: 'Seedance 2.0' },
+      {
+        id: 'doubao-seedance-2-0-260128',
+        name: 'Seedance 2.0',
+        // The Ark Agent Plan's id for this model, as the token-plan preset
+        // names it (lib/config/token-plan-presets.ts); no official model list
+        // confirms it. The plan's Mini id is unconfirmed, so it is not listed
+        // and gets the provider-wide values below.
+        aliases: ['doubao-seedance-2.0'],
+        videoCapabilities: seedance20(['480p', '720p', '1080p', '4k']),
+      },
       {
         id: 'doubao-seedance-2-0-fast-260128',
         name: 'Seedance 2.0 Fast',
+        videoCapabilities: seedance20(['480p', '720p']),
       },
       {
         id: 'doubao-seedance-2-0-mini-260615',
         name: 'Seedance 2.0 Mini',
+        videoCapabilities: seedance20(['480p', '720p']),
       },
     ],
-    supportedAspectRatios: ['16:9', '4:3', '1:1', '9:16', '3:4', '21:9'],
-    supportedDurations: [5, 10],
-    supportedResolutions: ['480p', '720p', '1080p'],
-    maxDuration: 10,
+    // Any other model id (a custom model, an endpoint id): the 2.0 family's values.
+    videoCapabilities: seedance20(['480p', '720p', '1080p', '4k']),
   },
   kling: {
     id: 'kling',
@@ -40,12 +93,13 @@ export const VIDEO_PROVIDERS: Record<VideoProviderId, VideoProviderConfig> = {
     requiresApiKey: true,
     defaultBaseUrl: 'https://api-beijing.klingai.com',
     models: [
-      { id: 'kling-v2-6', name: 'Kling V2.6' },
+      { id: 'kling-v2-6', name: 'Kling V2.6', videoCapabilities: KLING_V2_6 },
+      // Not in Kling's current references; kept until its retirement is
+      // confirmed, and checked against the provider-wide values below.
       { id: 'kling-v1-6', name: 'Kling V1.6' },
     ],
-    supportedAspectRatios: ['16:9', '1:1', '9:16'],
-    supportedDurations: [5, 10],
-    maxDuration: 10,
+    // Any other model id: the V2.6 values.
+    videoCapabilities: KLING_V2_6,
   },
   'minimax-video': {
     id: 'minimax-video',
@@ -108,6 +162,10 @@ export const VIDEO_PROVIDERS: Record<VideoProviderId, VideoProviderConfig> = {
  * Normalize video generation options against provider capabilities.
  * Ensures duration, aspectRatio, and resolution are valid for the given provider.
  * Falls back to the first supported value when the requested value is unsupported.
+ *
+ * @deprecated Legacy normalization for providers that do not declare
+ * `videoCapabilities`; callers use `validateVideoOptions`
+ * (lib/media/video-capabilities.ts), which still applies this for them.
  */
 export function normalizeVideoOptions(
   providerId: VideoProviderId,

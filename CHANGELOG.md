@@ -6,6 +6,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-04
+
+1.6.1 brings **workbench file attachments with thumbnails, context-limit new-chat recovery, per-model video option validation for Seedance and Kling, and classroom/runtime stability fixes**, alongside GLM-5.4 and MiniMax Flash effort controls and the removal of retired image models from built-in catalogs.
+
+Coming from 1.6.0:
+
+- Read **Behavior Changes** below before upgrading: retired Seedream, GPT Image 1.x, and Lemonade `sd-cpp` image models are removed from built-in catalogs; Seedance and Kling now validate video options per model locally and default unset resolutions to `720p` (`std` mode on Kling).
+
+### Behavior Changes
+
+- Models: remove retired image models from the built-in catalogs. Saved model IDs are not rewritten: [#2461](https://github.com/THU-MAIC/OpenMAIC/pull/2461) (by @LING-6150)
+  - seedream: `doubao-seedream-5-0-260128`, `doubao-seedream-5-0-lite-260128`, `doubao-seedream-4-5-251128` and `doubao-seedream-4-0-250828` (end of service on Ark November 24, 2026; for the old 4.0, Ark suggests migrating to the new 4.0). The catalog now lists `doubao-seedream-5-5-261028` and `doubao-seedream-4-0-260415`, and a Seedream slot without a model now uses Seedream 5.5.
+  - seedream, saved workspace slots: a deployment Seedream provider used only as `image: <provider>`, with `doubao-seedream-5-0-260128` not listed in its `models`, no longer authorizes that ID, because the first catalog model is also the model such a provider authorizes. A workspace that explicitly saved that ID now shows its image slot as invalid in Course Model Config, and image generation returns HTTP 403 `PROVIDER_DISABLED` without calling the provider. Ark ended service for that ID on November 24, 2026, so on a deployment that calls Ark directly these requests already failed at Ark before this change. To recover, set the slot to follow the deployment default or pick another authorized model. An operator whose gateway still serves the old ID can authorize it in `providers.<id>.models`.
+  - openai-image: `gpt-image-1` (shut down October 23, 2026), `gpt-image-1.5`, `gpt-image-1-mini` and `chatgpt-image-latest` (shut down December 1, 2026). Use `gpt-image-2`.
+  - lemonade: `sd-cpp`, which Lemonade's built-in model registry lists as a recipe, not a model. Use `SD-Turbo` or another installed image model.
+- Video: Seedance checks video options against the selected model before calling Ark. An unset resolution now defaults to 720p instead of 480p for new requests; resumed tasks are unaffected. An explicit value the model does not accept is rejected locally with the supported values: `POST /api/generate/video` returns HTTP 400 `INVALID_REQUEST`, course generation fails only that media item, and the agent's `generate_video` call returns an error at once. Course generation and media retry send 16:9 when no aspect ratio is given; the agent sends `adaptive`. Seedance 2.0 accepts `4k`, and all Seedance 2.0 models accept the `adaptive` aspect ratio and a duration of `-1` (the model chooses). [#2459](https://github.com/THU-MAIC/OpenMAIC/pull/2459) (by @LING-6150)
+- Video: course outlines request only the aspect ratios the video slot's model accepts, and for Seedance the agent's `generate_video` parameters list exactly the selected model's aspect ratios, resolutions and durations. `@openmaic/generation` 0.3.36 exports `OUTLINE_ASPECT_RATIOS` and `formatOutlineAspectRatios` and accepts `videoAspectRatios` in the outline prompt context. [#2468](https://github.com/THU-MAIC/OpenMAIC/pull/2468) (by @LING-6150)
+- Video: Kling checks video options against the selected model before calling Kling, and requests the resolution it is given instead of always 1080p. An unset resolution now defaults to Kling's documented 720p (`std` mode) instead of 1080p (`pro`); request `1080p` for the previous output. An explicit value the model does not accept (for example `480p`, `4k`, `4:3`, or a duration other than 5 or 10 s) is rejected locally with the supported values instead of being replaced. `kling-v1-6` and other Kling model IDs are checked against the Kling V2.6 values. Existing tasks continue to be polled without revalidation or resubmission; reported dimensions remain estimates and may change. [#2480](https://github.com/THU-MAIC/OpenMAIC/pull/2480) (by @LING-6150)
+
+### Features
+
+- Workbench: add a composer attachment area with thumbnails and any-file paste and drag-and-drop. [#2454](https://github.com/THU-MAIC/OpenMAIC/pull/2454) (by @LING-6150)
+- Workbench: a conversation that hit the model's context limit offers "Start a new chat" on its terminal notice. When the history is too large even to be summarized, its composer also closes with a placeholder saying why, instead of accepting messages that would fail again. [#2363](https://github.com/THU-MAIC/OpenMAIC/pull/2363), related to [#2338](https://github.com/THU-MAIC/OpenMAIC/issues/2338) (by @CXuPercy)
+- Models: add GLM-5.4 and MiniMax Flash reasoning effort controls. [#2465](https://github.com/THU-MAIC/OpenMAIC/pull/2465) (by @playmaker)
+
+### Bug Fixes
+
+- Classroom & chat: stop repeated Pi Director terminal rejections when no new agent results arrive, and show failed Q&A/discussion turns as a top-center toast when Chat is collapsed. [#2477](https://github.com/THU-MAIC/OpenMAIC/pull/2477), [#2479](https://github.com/THU-MAIC/OpenMAIC/pull/2479) (by @LING-6150)
+- Agent runtime & PBL v3: let running agent sessions finish their active turn on shutdown, coordinate PBL sandbox maintenance across replicas, and reuse the PBL instructor prompt prefix across teaching turns. [#2372](https://github.com/THU-MAIC/OpenMAIC/pull/2372) (by @CXuPercy), [#2473](https://github.com/THU-MAIC/OpenMAIC/pull/2473), [#2472](https://github.com/THU-MAIC/OpenMAIC/pull/2472) (by @Irisdai517)
+- Slide renderer & classic mode: prevent malformed tables from crashing slide previews, and reflect configured material upload limits in classic mode. [#2470](https://github.com/THU-MAIC/OpenMAIC/pull/2470) (by @playmaker), [#2458](https://github.com/THU-MAIC/OpenMAIC/pull/2458) (by @YizukiAme)
+- Media, providers, docs & i18n: size `generate_image` requests with the configured provider and model, return the wrapped stream for Lemonade streaming chat, translate lecture note jump labels and model discovery into Brazilian Portuguese, and clean up stale root files while moving the ComfyUI guide to docs. [#2460](https://github.com/THU-MAIC/OpenMAIC/pull/2460) (by @LING-6150), [#2462](https://github.com/THU-MAIC/OpenMAIC/pull/2462) (by @patrickpy), [#2469](https://github.com/THU-MAIC/OpenMAIC/pull/2469), [#2467](https://github.com/THU-MAIC/OpenMAIC/pull/2467) (by @jepharaujo), [#2464](https://github.com/THU-MAIC/OpenMAIC/pull/2464)
+
+### Packages
+
+- `@openmaic/dsl` 0.13.1 (was 0.13.0), `@openmaic/generation` 0.3.36 (was 0.3.35), and `@openmaic/renderer` 0.2.6 (was 0.2.5), all already tagged and on npm.
+
+### Known issues
+
+- The 1.6.0 known issues still apply.
+
 ## [1.6.0] - 2026-12-02
 
 1.6.0 brings **a guided PBL tutor companion with project explanation boards, an opt-in PostgreSQL video export queue, and package-only slide rendering**, alongside voice dictation in the workbench, Token Plan quota visibility, MiniMax voice management, and the retirement of legacy provider configuration paths.
@@ -80,6 +120,10 @@ Coming from 1.4.x:
 - Token Plan: the page switches between mainland and international plans. Each side lists only the plans that region's accounts can use, and every capability of a plan points at that region's site. New international plans for MiniMax (`api.minimax.io`, M Plan `sk-cp-` keys) and Kimi. [#2352](https://github.com/THU-MAIC/OpenMAIC/pull/2352) (by @LING-6150)
 - Model settings: a context window can be declared per chat model the built-in catalogue does not describe — in the model edit dialog for user-configured services, and as `modelContextWindows` under a provider in `openmaic.yml`. Compaction and the context budget check plan with the declared window instead of the 128k fallback; catalogue metadata still wins where it applies (except on an OpenAI-compatible endpoint, where the declaration also covers a name-colliding catalogue hit). [#2370](https://github.com/THU-MAIC/OpenMAIC/pull/2370) (by @CXuPercy)
 - Video export: while the render service is busy, the export dialog says the job is queued and shows its position, then "Uploading…" and "Rendering slides and collecting assets…" until progress starts to move, instead of sitting at 0%. [#2381](https://github.com/THU-MAIC/OpenMAIC/pull/2381) (by @cosarah)
+
+### Behavior Changes
+
+- Agent runtime: on shutdown (SIGTERM, for example during a rolling deploy) the session runner stops claiming and lets running sessions finish their current step — the in-flight model call and the tool batch it requests — before handing off, instead of interrupting them at once. They no longer show as recovering unless a step was cut by the grace period, the model output being generated is not discarded, and tool calls that completed are not run again. A session handed off mid-step by an instance that ran out of grace is interrupted and resumed by another instance as before; one still setting up when shutdown begins is handed off before its first model call, and a message sent while an instance drains is answered by the next one. `OPENMAIC_AGENT_RUNTIME_STOP_TIMEOUT_MS` (default 10000; 5000 under `pnpm dev`, which hands sessions off at once as before) sets how long shutdown waits; its last 5 s hand off any step that is still running, and the platform's SIGTERM grace should be longer (Docker's default 10 s is only just enough for the default). The production server (`pnpm start` or the Docker image) now exits once this shutdown is done: Next.js still stops accepting connections at once and lets open requests finish (until the shutdown is done, or 10 s after the signal if that is later), but it no longer exits before running sessions and the other background workers have finished. Course generation runs are therefore released on shutdown: they continue at once instead of after their lease expires, and the handoff no longer counts toward `OPENMAIC_AGENT_RUNTIME_MAX_ATTEMPTS`. The bundled Compose setup now gives the app `stop_grace_period: 30s` and waits 25000 (set in `docker-compose.defaults.env`). A schema refusal hands running sessions off at once. In the logs, the runner's stop line counts how running sessions ended, a settled run that resumed an interrupted one is marked `resumed`, and a session reaching the attempt limit logs a warning. [#2332](https://github.com/THU-MAIC/OpenMAIC/issues/2332)
 
 ### Bug Fixes
 

@@ -14,6 +14,7 @@ import {
   sortDocumentImagesForVision,
 } from './outline-formatters.js';
 import { uniquifyMediaElementIds } from './outline-media.js';
+import { formatOutlineAspectRatios } from './outline-types.js';
 import type { ImageMapping, PdfImage, SceneOutline, UserRequirements } from './outline-types.js';
 import type { AICallFn, GenerationResult } from './pipeline-types.js';
 import { buildPrompt, PROMPT_IDS } from './prompts/index.js';
@@ -28,6 +29,11 @@ export interface OutlinePromptContext {
   imageMapping?: ImageMapping;
   imageGenerationEnabled?: boolean;
   videoGenerationEnabled?: boolean;
+  /**
+   * The aspect ratios the video model accepts, among the outline's own
+   * (`OUTLINE_ASPECT_RATIOS`); all of the outline's when absent.
+   */
+  videoAspectRatios?: readonly string[];
   researchContext?: string;
   teacherContext?: string;
 }
@@ -106,6 +112,7 @@ export function buildOutlinePrompt(
     imageEnabled,
     videoEnabled,
     mediaEnabled,
+    videoAspectRatios: formatOutlineAspectRatios(context.videoAspectRatios),
     researchContext: context.researchContext || 'None',
     teacherContext: context.teacherContext || '',
   });
