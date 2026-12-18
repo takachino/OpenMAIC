@@ -44,7 +44,7 @@
 
 - フォーク独自差分の保全: `git diff --numstat v1.6.1 1c1839f7c` とマージ後の `git diff --numstat v1.7.0 0a7ae2832` は全 79 ファイルのうち 77 ファイルで行数まで一致。違う 2 ファイルは意図どおり (`use-export-classroom.ts` の SDK 経路の `languageCode`、`use-discussion-tts.ts` の空行 1 つ)。`git diff --check` も問題なし。
 - `pnpm install --frozen-lockfile`: 成功 (worktree と本体の両方)。
-- 版番号チェック: `v1.7.0` 基準 (dsl 0.14.0 → 0.14.1、generation 0.3.38 → 0.3.39) と開始時点の main 基準の両方で合格。
+- 版番号チェック: `v1.7.0` 基準 (dsl 0.14.0 → 0.14.1、generation 0.3.38 → 0.3.39。push 前に本家 main (タグなし) が 0.3.39 を使っていると分かり、0.3.40 に上げ直した) と開始時点の main 基準の両方で合格。
 - `tsc --noEmit` (Node 24 ではヒープ既定値で OOM。`NODE_OPTIONS=--max-old-space-size=12288` で通る)、`prettier --check`、`eslint` (エラー 0、警告 18)、`check-i18n-keys.mjs`、`check-node-engine-contract.mjs`: 合格。
 - 単体テスト全体 (Node 24、`openmaic.yml` なし): 1,382 ファイル中 5 ファイル 47 件失敗、19,557 件成功。失敗 5 ファイル (`export-video-render-mixed-pool`、`pbl/v3/application-command`、`quiz/runtime`、`runtime/chat-storage`、`utils/course-thumbnail-cache`) は本家 `v1.7.0` の worktree でも同じ 47 件が落ちる。
 - パッケージテスト: dsl 373、renderer 206、editor 643、importer 281、geometry 73 は全件合格。generation の 2 件 (`interactive-library-mapper`) と storage の 1 件 (`http-asset-store`) は本家でも落ちる既知の Node 24 起因。exporter のテストはルートの `tests/` 側。
